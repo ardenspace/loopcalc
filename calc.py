@@ -35,6 +35,23 @@ class CalcError(Exception):
         self.pos = pos
         super().__init__(f"CalcError(template={template}, char={char!r}, pos={pos})")
 
+    def message(self):
+        """Render the exact user-facing message text for this error's template.
+
+        The CLI task writes this to stderr. Templates 1/2/4 carry no operand;
+        template 3 interpolates the offending character. Template 5 (numeric
+        overflow) is a later task and is never constructed yet.
+        """
+        if self.template == TEMPLATE_DIVIDE_BY_ZERO:
+            return "error: divide by zero"
+        if self.template == TEMPLATE_UNEXPECTED_EOF:
+            return "error: unexpected end of input"
+        if self.template == TEMPLATE_UNEXPECTED_CHAR:
+            return f"error: unexpected character '{self.char}'"
+        if self.template == TEMPLATE_UNBALANCED_PARENS:
+            return "error: unbalanced parentheses"
+        raise ValueError(f"no message renderer for template {self.template!r}")
+
 
 # --- tokens -----------------------------------------------------------------
 
@@ -138,6 +155,10 @@ class _Parser:
         self._tokens = tokens
         self._pos = 0
         self._depth = 0
+        # Count of currently-open '(' groups. A ')' seen where an operand is
+        # expected is template 3 if it matches an open '(' (paren_depth > 0),
+        # else template 4 (a ')' with no matching '(') — see _primary.
+        self._paren_depth = 0
 
     def _peek(self):
         if self._pos < len(self._tokens):
@@ -153,8 +174,11 @@ class _Parser:
         value = self._expression()
         leftover = self._peek()
         if leftover is not None:
-            # A valid expression consumes every token; the exact classification
-            # of a trailing token lands in a later task.
+            # A valid expression consumes every token. At top level paren_depth
+            # is 0, so a leftover ')' has no matching '(' -> template 4; any
+            # other misplaced-but-valid token -> template 3 at its first char.
+            if leftover.type == "RPAREN":
+                raise CalcError(TEMPLATE_UNBALANCED_PARENS)
             raise CalcError(TEMPLATE_UNEXPECTED_CHAR, leftover.value[:1], leftover.pos)
         return value
 
@@ -183,6 +207,10 @@ class _Parser:
                 value = value * rhs
             else:
                 # `/` is ALWAYS real division and ALWAYS yields float (R3).
+                # A zero divisor is a typed runtime error, never a Python
+                # ZeroDivisionError crossing the trust boundary (R14).
+                if rhs == 0:
+                    raise CalcError(TEMPLATE_DIVIDE_BY_ZERO)
                 value = value / rhs
 
     def _unary(self):
@@ -205,13 +233,25 @@ class _Parser:
         if tok.type == "LPAREN":
             self._descend(tok)       # entering a nested group: check bound FIRST (R22)
             self._advance()
+            self._paren_depth += 1
             value = self._expression()
             close = self._peek()
             if close is None or close.type != "RPAREN":
+                # A ')' was expected but input ended (or something else stands
+                # where the close should be) -> unbalanced parentheses (R19/R30).
                 raise CalcError(TEMPLATE_UNBALANCED_PARENS)
             self._advance()
+            self._paren_depth -= 1
             self._depth -= 1
             return value
+        if tok.type == "RPAREN":
+            # A ')' stands where an OPERAND is expected. If it matches an open
+            # '(' (empty or trailing-operator group: "()", "(2 + )") it is a
+            # misplaced token -> template 3 carrying ')'. With no matching '('
+            # ("2 + )", a bare ")") it is unbalanced -> template 4 (R34).
+            if self._paren_depth > 0:
+                raise CalcError(TEMPLATE_UNEXPECTED_CHAR, tok.value, tok.pos)
+            raise CalcError(TEMPLATE_UNBALANCED_PARENS)
         raise CalcError(TEMPLATE_UNEXPECTED_CHAR, tok.value[:1], tok.pos)
 
     def _descend(self, tok):
