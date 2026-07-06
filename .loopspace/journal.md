@@ -31,3 +31,5 @@ version: 1
 - tdd-evidence: tests/test_cli.py — failed-first "7 failed" confirmed via stash (calc.py+pyproject stashed → CLI tests fail)
 - panel: correctness PASS / security PASS / test-integrity PASS
 - files: calc.py, pyproject.toml, tests/test_cli.py
+
+## [phase 1] verified — 59 tests green; tokenizer→parser→evaluator→format_result→CLI seams intact, error contract holds, `^` tokenized-but-unwired errors cleanly. Handoff written (phase-boundary).
