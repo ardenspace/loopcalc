@@ -2,7 +2,7 @@
 version: 1
 run_status: executing
 current_phase: 1
-current_task: 1.1
+current_task: 1.2
 
 ## Project Facts
 - test: python3 -m pytest
@@ -12,7 +12,7 @@ current_task: 1.1
 ## Tasks
 | id  | status  | attempts | risk  |
 |-----|---------|----------|-------|
-| 1.1 | pending | 0        | heavy |
+| 1.1 | done    | 1        | heavy |
 | 1.2 | pending | 0        | heavy |
 | 1.3 | pending | 0        | heavy |
 | 1.4 | pending | 0        | light |
