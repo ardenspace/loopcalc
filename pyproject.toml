@@ -1,0 +1,9 @@
+[project]
+name = "loopcalc"
+version = "0.0.0"
+description = "Arithmetic expression evaluator CLI — loopspace E2E dogfood target."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
