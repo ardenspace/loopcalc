@@ -105,3 +105,136 @@ def tokenize(text):
         raise CalcError(TEMPLATE_UNEXPECTED_CHAR, c, i)
 
     return tokens
+
+
+# --- parser & evaluator -----------------------------------------------------
+# Recursive descent, but the two same-precedence binary levels — additive
+# `+ -` and multiplicative `* /` — are parsed AND folded ITERATIVELY in a loop
+# (R35): a flat chain of N terms uses O(1) Python stack, so a 20000-term chain
+# never raises RecursionError. Recursion is used ONLY for the genuinely nested
+# productions (a parenthesized group and unary minus). A depth counter,
+# incremented on entry and checked BEFORE descending, caps that recursion well
+# below Python's stack limit (R22), turning a would-be RecursionError into a
+# typed template-3 CalcError at the character that crossed the bound.
+#
+# Precedence lowest->highest: `+ -` < `* /` < unary `-` < primary. All binary
+# operators are left-associative.
+#
+# SCOPE: this task evaluates the VALID expressions in the acceptance list plus
+# the depth bound. The full syntax/runtime error taxonomy (exact templates,
+# end-of-input and `)` tie-breaks, divide-by-zero) is a LATER task. The stubs
+# below still fail TYPED (CalcError) rather than with a raw Python exception,
+# because the input is untrusted (HEAVY Engineer Lens) — a later task refines
+# their exact template/message.
+
+# Spec default maximum nesting depth.
+MAX_DEPTH = 100
+
+
+class _Parser:
+    """Single-pass recursive-descent parser/evaluator over a token list."""
+
+    def __init__(self, tokens):
+        self._tokens = tokens
+        self._pos = 0
+        self._depth = 0
+
+    def _peek(self):
+        if self._pos < len(self._tokens):
+            return self._tokens[self._pos]
+        return None
+
+    def _advance(self):
+        tok = self._tokens[self._pos]
+        self._pos += 1
+        return tok
+
+    def parse(self):
+        value = self._expression()
+        leftover = self._peek()
+        if leftover is not None:
+            # A valid expression consumes every token; the exact classification
+            # of a trailing token lands in a later task.
+            raise CalcError(TEMPLATE_UNEXPECTED_CHAR, leftover.value[:1], leftover.pos)
+        return value
+
+    def _expression(self):
+        # Additive level: iterative left fold of `+ -` (R35).
+        value = self._term()
+        while True:
+            tok = self._peek()
+            if tok is None or tok.type not in ("PLUS", "MINUS"):
+                return value
+            self._advance()
+            rhs = self._term()
+            # int (+|-) int stays int; a float operand makes the result float.
+            value = value + rhs if tok.type == "PLUS" else value - rhs
+
+    def _term(self):
+        # Multiplicative level: iterative left fold of `* /` (R35).
+        value = self._unary()
+        while True:
+            tok = self._peek()
+            if tok is None or tok.type not in ("STAR", "SLASH"):
+                return value
+            self._advance()
+            rhs = self._unary()
+            if tok.type == "STAR":
+                value = value * rhs
+            else:
+                # `/` is ALWAYS real division and ALWAYS yields float (R3).
+                value = value / rhs
+
+    def _unary(self):
+        tok = self._peek()
+        if tok is not None and tok.type == "MINUS":
+            self._descend(tok)       # unary minus is a recursive production
+            self._advance()
+            operand = self._unary()  # may stack: --5 (R25)
+            self._depth -= 1
+            return -operand
+        return self._primary()
+
+    def _primary(self):
+        tok = self._peek()
+        if tok is None:
+            raise CalcError(TEMPLATE_UNEXPECTED_EOF)
+        if tok.type == "NUMBER":
+            self._advance()
+            return _literal(tok.value)
+        if tok.type == "LPAREN":
+            self._descend(tok)       # entering a nested group: check bound FIRST (R22)
+            self._advance()
+            value = self._expression()
+            close = self._peek()
+            if close is None or close.type != "RPAREN":
+                raise CalcError(TEMPLATE_UNBALANCED_PARENS)
+            self._advance()
+            self._depth -= 1
+            return value
+        raise CalcError(TEMPLATE_UNEXPECTED_CHAR, tok.value[:1], tok.pos)
+
+    def _descend(self, tok):
+        # Increment on entry and check BEFORE recursing, so descent stops well
+        # below Python's stack limit — a would-be RecursionError becomes a typed
+        # template-3 error at the character that crossed the bound (R22).
+        self._depth += 1
+        if self._depth > MAX_DEPTH:
+            raise CalcError(TEMPLATE_UNEXPECTED_CHAR, tok.value, tok.pos)
+
+
+def _literal(text):
+    # Integer literal -> int, decimal literal -> float (arithmetic model).
+    if "." in text:
+        return float(text)
+    return int(text)
+
+
+def evaluate(expression):
+    """Evaluate an untrusted arithmetic expression string to an int or float.
+
+    Raises only CalcError: illegal input is reported typed, and the nesting
+    depth is bounded explicitly so no input raises RecursionError.
+    """
+    tokens = tokenize(expression)
+    return _Parser(tokens).parse()
