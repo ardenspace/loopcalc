@@ -18,3 +18,10 @@ version: 1
 - tdd-evidence: tests/test_errors.py — failed-first "8 failed" confirmed via stash (calc.py reverts to 1.2 state, tie-break tests fail 3≠4)
 - panel: correctness PASS / security PASS / test-integrity PASS
 - files: calc.py, tests/test_errors.py
+
+## [1.4] attempt 1 — PASS
+- implementer: format_result(int|float)->str; int via str() (exact), float via f"{:.10f}" strip, -0→0
+- tdd-evidence: tests/test_format.py — failed-first ImportError (no format_result in HEAD) confirmed by verifier
+- verifier: PASS — 50/50; big-int exactness, no-sci-notation, -0 collapse all correct; in scope
+- note: first dispatch derailed (0 tool-uses, no work); re-dispatched fresh, no repo impact
+- files: calc.py, tests/test_format.py

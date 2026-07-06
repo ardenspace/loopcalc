@@ -270,6 +270,28 @@ def _literal(text):
     return int(text)
 
 
+def format_result(value):
+    """Render an evaluated result (int or float) as its display string.
+
+    Frozen formatting spec:
+    - int: return str(value) directly — never route an int through float, so
+      values beyond 2^53 stay exact.
+    - float: format with fixed-point f"{value:.10f}" (rounds to 10 decimals,
+      never scientific notation), then strip trailing zeros and any trailing
+      '.'. A whole-valued float prints as a bare integer (2.0 -> "2").
+    - any zero (0, 0.0, -0.0) prints as "0", never "-0".
+    """
+    if isinstance(value, int):
+        return str(value)
+    text = f"{value:.10f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    # -0.0 (and any value that rounds to zero) collapses to a plain "0".
+    if text == "-0" or text == "":
+        return "0"
+    return text
+
+
 def evaluate(expression):
     """Evaluate an untrusted arithmetic expression string to an int or float.
 
