@@ -16,6 +16,6 @@ current_task: 1.5
 | 1.2 | done    | 1        | heavy |
 | 1.3 | done    | 1        | heavy |
 | 1.4 | done    | 1        | light |
-| 1.5 | pending | 0        | heavy |
+| 1.5 | done    | 1        | heavy |
 | 2.1 | pending | 0        | heavy |
 | 2.2 | pending | 0        | heavy |

@@ -25,3 +25,9 @@ version: 1
 - verifier: PASS — 50/50; big-int exactness, no-sci-notation, -0 collapse all correct; in scope
 - note: first dispatch derailed (0 tool-uses, no work); re-dispatched fresh, no repo impact
 - files: calc.py, tests/test_format.py
+
+## [1.5] attempt 1 — PASS
+- implementer: main() + __main__ guard; argv single-space join; CalcError→one stderr line+exit1, no traceback; [project.scripts] calc=calc:main
+- tdd-evidence: tests/test_cli.py — failed-first "7 failed" confirmed via stash (calc.py+pyproject stashed → CLI tests fail)
+- panel: correctness PASS / security PASS / test-integrity PASS
+- files: calc.py, pyproject.toml, tests/test_cli.py

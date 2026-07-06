@@ -6,6 +6,7 @@ is hand-written (no eval/exec/compile) and never raises an uncaught exception �
 every rejection is a CalcError.
 """
 
+import sys
 from typing import NamedTuple
 
 # --- error model ------------------------------------------------------------
@@ -300,3 +301,29 @@ def evaluate(expression):
     """
     tokens = tokenize(expression)
     return _Parser(tokens).parse()
+
+
+# --- CLI wrapper ------------------------------------------------------------
+# Console entry point (pyproject `[project.scripts]`: calc = "calc:main"). The
+# argv words are joined with SINGLE spaces (R24) so `calc "2 + 3"` and
+# `calc 2 + 3` — and the no-argument / whitespace-only cases (empty input) —
+# evaluate identically. On success: the result line to stdout, exit 0. On any
+# CalcError: exactly one line (its rendered message) to stderr, nothing to
+# stdout, exit 1 — and no CalcError ever escapes as a Python traceback (R13).
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    expression = " ".join(argv)
+    try:
+        result = evaluate(expression)
+    except CalcError as err:
+        print(err.message(), file=sys.stderr)
+        return 1
+    print(format_result(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
