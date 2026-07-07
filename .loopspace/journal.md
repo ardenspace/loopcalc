@@ -52,3 +52,7 @@ version: 1
 - panel: correctness PASS (218 passed; 9^9^9=0.031s, (2^1000)^1000=0.024s, no hang; no scope creep) / security PASS (no over-cap string reaches int() for any argv; live probes clean, no traceback/hang) / test-integrity PASS (new regression tests real & distinguishing, no acceptance test gutted)
 - contested: #1 confirmed — the crash was real & is fixed (security), AND the leading-zero literal `"0"*5000+"5"` correctly evaluates to 5 not overflow per R28 (magnitude 5 < float_info.max); the original finding's overflow-expectation was factually wrong; genuinely-huge `"5"+"0"*5000`→template-5
 - files: calc.py, tests/test_overflow.py
+
+## [phase 2] verified — 218 tests green; `^` operator (right-assoc, binds tighter than unary minus) + numeric-overflow safety net integrate cleanly; full R1–R36 end-to-end CLI sweep matches spec, 17 adversarial inputs (control chars, 200 parens, long `^` chains, 5000-digit/5000-leading-zero literals, `9^9^9^9^9`, non-ASCII) all exit 0/1 with one line, no traceback/hang; no eval/exec/compile; no scope drift.
+
+## [run] COMPLETE — full spec (R1–R36) delivered across 2 phases, 7 tasks. Totals: 7 tasks, 1 retry (task 2.2 attempt 1 FAILed on a security finding — leading-zero-padded literal ValueError crash — fixed attempt 2, which also correctly contested the finding's overflow-expectation), 0 re-plans, 0 halts. 218 tests green.
