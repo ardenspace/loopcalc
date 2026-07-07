@@ -33,3 +33,9 @@ version: 1
 - files: calc.py, pyproject.toml, tests/test_cli.py
 
 ## [phase 1] verified — 59 tests green; tokenizer→parser→evaluator→format_result→CLI seams intact, error contract holds, `^` tokenized-but-unwired errors cleanly. Handoff written (phase-boundary).
+
+## [2.1] attempt 1 — PASS
+- implementer: `_power` production between `_unary` and `_primary`; base=primary, right operand via `_unary` (right-assoc, unary-minus allowed), computed with `**`; `^` right operand counted by `_descend` depth counter; no overflow/template-5 (Task 2.2's job)
+- tdd-evidence: tests/test_exponent.py — failed-first "1 passed, 10 failed" confirmed via stash (calc.py reverts to 1.5 state; `^`-value tests fail, deep-chain test passes pre-impl as expected)
+- panel: correctness PASS (70 passed = 59+11) / security PASS (no eval/exec; `**` on parsed numerics only) / test-integrity PASS (all 7 criteria have distinguishing tests, 512≠64, 18≠36, RecursionError excluded by CalcError-only raises)
+- files: calc.py, tests/test_exponent.py

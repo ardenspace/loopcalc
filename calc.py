@@ -222,7 +222,29 @@ class _Parser:
             operand = self._unary()  # may stack: --5 (R25)
             self._depth -= 1
             return -operand
-        return self._primary()
+        return self._power()
+
+    def _power(self):
+        # Exponentiation `^`: binds TIGHTER than unary minus and `* /`, and is
+        # RIGHT-associative. The base is a primary; the right operand is parsed
+        # via `_unary`, so a unary minus is permitted there (`2^-2`) and a
+        # further `^` chains to the right (`2^3^2` -> 2^(3^2); `2^-3^2` ->
+        # 2^(-(3^2))). The right operand is a recursive production, so its depth
+        # is counted (R22): a `2^2^2^…` chain longer than the bound becomes a
+        # typed template-3 error at the offending `^`, never a RecursionError.
+        base = self._primary()
+        tok = self._peek()
+        if tok is not None and tok.type == "CARET":
+            self._descend(tok)       # entering the `^` right operand: check bound FIRST
+            self._advance()
+            exponent = self._unary()
+            self._depth -= 1
+            # Arithmetic model: `**` already yields an exact int when base and
+            # exponent are both int and the exponent is non-negative, and a
+            # float otherwise (int**negative and any float operand). `0^0` == 1.
+            # Overflow / magnitude rejection is Task 2.2 — not handled here.
+            return base ** exponent
+        return base
 
     def _primary(self):
         tok = self._peek()
