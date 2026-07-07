@@ -6,6 +6,7 @@ is hand-written (no eval/exec/compile) and never raises an uncaught exception �
 every rejection is a CalcError.
 """
 
+import math
 import sys
 from typing import NamedTuple
 
@@ -51,6 +52,8 @@ class CalcError(Exception):
             return f"error: unexpected character '{self.char}'"
         if self.template == TEMPLATE_UNBALANCED_PARENS:
             return "error: unbalanced parentheses"
+        if self.template == TEMPLATE_NUMERIC_OVERFLOW:
+            return "error: numeric overflow"
         raise ValueError(f"no message renderer for template {self.template!r}")
 
 
@@ -239,11 +242,12 @@ class _Parser:
             self._advance()
             exponent = self._unary()
             self._depth -= 1
-            # Arithmetic model: `**` already yields an exact int when base and
-            # exponent are both int and the exponent is non-negative, and a
-            # float otherwise (int**negative and any float operand). `0^0` == 1.
-            # Overflow / magnitude rejection is Task 2.2 — not handled here.
-            return base ** exponent
+            # Arithmetic model: `**` yields an exact int when base and exponent
+            # are both int and the exponent is non-negative, and a float
+            # otherwise (int**negative and any float operand). `0^0` == 1.
+            # Overflow / magnitude rejection (Task 2.2) is predicted BEFORE the
+            # value is built — see _checked_power.
+            return _checked_power(base, exponent)
         return base
 
     def _primary(self):
@@ -286,11 +290,106 @@ class _Parser:
             raise CalcError(TEMPLATE_UNEXPECTED_CHAR, tok.value, tok.pos)
 
 
+# --- magnitude bounds (Task 2.2) --------------------------------------------
+# The magnitude ceiling is the largest finite double. No value (literal,
+# intermediate, or final) may exceed it, be non-finite (inf/nan), or be non-real
+# (complex). An integer in the gap (float_info.max, 2^1024) is ALSO overflow,
+# because it is not representable as a float.
+_FLOAT_MAX = sys.float_info.max
+_LOG10_FLOAT_MAX = math.log10(_FLOAT_MAX)  # ~308.2547
+
+# float_info.max has 309 integer digits, so a literal whose significant integer
+# digit count exceeds this is unconditionally out of range and is rejected by
+# COUNT — without calling int() — so CPython's int<->str digit cap is never hit.
+_MAX_INT_DIGITS = len(str(int(_FLOAT_MAX)))  # 309
+
+# For an exact int power we predict log10(|result|); only when that prediction is
+# comfortably above the ceiling do we reject by prediction alone. Below this
+# bound the exact value has at most ~this-many digits (well under CPython's int
+# cap) and is built and compared against the ceiling exactly. Astronomically
+# large powers (9^9^9, (2^1000)^1000) sit far above it and are rejected in
+# bounded time, never constructed.
+_INT_PREDICT_CEIL = 320
+
+
+def _checked_power(base, exponent):
+    """Evaluate `base ^ exponent`, rejecting over-bound / non-finite / non-real
+    results as template 5 — the result magnitude is PREDICTED from base and
+    exponent (via logarithms) before the value is ever built, so pathological
+    powers are rejected in bounded time. `0^-n` is divide-by-zero (template 1)."""
+    if base == 0:
+        if exponent == 0:
+            return 1  # 0^0 == 1
+        if exponent < 0:
+            # zero base, negative exponent -> divide by zero, NOT overflow (R23)
+            raise CalcError(TEMPLATE_DIVIDE_BY_ZERO)
+        return base ** exponent  # 0^positive -> 0
+
+    # A negative base raised to a non-integer power is complex -> overflow (R21).
+    if base < 0 and isinstance(exponent, float) and not exponent.is_integer():
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+
+    # Predict log10 of the result magnitude WITHOUT computing it. math.log10
+    # accepts arbitrarily large ints, so a huge int base (e.g. 2^1000) is
+    # measured directly, never re-expanded.
+    log_magnitude = exponent * math.log10(abs(base))
+
+    if isinstance(base, int) and isinstance(exponent, int) and exponent >= 0:
+        # Exact-int result. Reject clearly-oversized results by prediction (no
+        # build). Otherwise the value fits in a modest number of digits: build it
+        # and compare exactly against the ceiling (handles the |base|<=1 cases,
+        # e.g. 1^5000 / (-1)^100000, and the exact 2^1000 boundary).
+        if log_magnitude > _INT_PREDICT_CEIL:
+            raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+        value = base ** exponent
+        if abs(value) > _FLOAT_MAX:
+            raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+        return value
+
+    # Float result path (a float operand, or a negative integer exponent).
+    if log_magnitude > _LOG10_FLOAT_MAX:
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    try:
+        value = base ** exponent
+    except OverflowError:
+        # Backstop: float `**` raises rather than returning inf (10.0^400,
+        # 1.5^100000). The pre-check is primary; this catches the residue.
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    if isinstance(value, complex) or not math.isfinite(value):
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    return value
+
+
 def _literal(text):
     # Integer literal -> int, decimal literal -> float (arithmetic model).
     if "." in text:
-        return float(text)
-    return int(text)
+        # A decimal literal whose magnitude is out of range parses to inf (or is
+        # simply too large) — reject any non-finite / over-ceiling float. float()
+        # from a string is not subject to CPython's int<->str digit cap.
+        value = float(text)
+        if not math.isfinite(value) or abs(value) > _FLOAT_MAX:
+            raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+        return value
+    # Reject an over-long integer literal by MAGNITUDE (significant-digit count)
+    # before int() is called, so an oversized int is never constructed and the
+    # int<->str cap is never hit (R28). Leading zeros add no magnitude, so the
+    # significant part alone determines both the value and the range check.
+    #
+    # CRUCIAL: int() is fed `significant`, NOT the raw `text`. A literal padded
+    # with thousands of leading zeros (e.g. "0"*5000 + "5") has a tiny magnitude
+    # but a raw string long enough to trip CPython's 4300-digit int<->str cap;
+    # int(text) there raised an uncaught ValueError. `significant` was already
+    # bounded to <= _MAX_INT_DIGITS chars by the check above (anything longer is
+    # rejected as overflow), so int(significant) is always well under the cap and
+    # NO over-cap string ever reaches int(). Such a padded literal is its small
+    # value (000...05 == 5, "0"*5000 == 0), which is in range — NOT an overflow.
+    significant = text.lstrip("0") or "0"
+    if len(significant) > _MAX_INT_DIGITS:
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    value = int(significant)  # <= 309 digits: safe from the int<->str digit cap
+    if value > _FLOAT_MAX:
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    return value
 
 
 def format_result(value):
@@ -322,7 +421,14 @@ def evaluate(expression):
     depth is bounded explicitly so no input raises RecursionError.
     """
     tokens = tokenize(expression)
-    return _Parser(tokens).parse()
+    result = _Parser(tokens).parse()
+    # Final backstop: a `+ - * /` fold on in-range floats can still reach a
+    # non-finite value (e.g. two near-max floats summing to inf). Any non-finite
+    # float result is a numeric overflow (R21); a non-finite intermediate poisons
+    # its result, so it surfaces here.
+    if isinstance(result, float) and not math.isfinite(result):
+        raise CalcError(TEMPLATE_NUMERIC_OVERFLOW)
+    return result
 
 
 # --- CLI wrapper ------------------------------------------------------------

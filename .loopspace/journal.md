@@ -39,3 +39,16 @@ version: 1
 - tdd-evidence: tests/test_exponent.py — failed-first "1 passed, 10 failed" confirmed via stash (calc.py reverts to 1.5 state; `^`-value tests fail, deep-chain test passes pre-impl as expected)
 - panel: correctness PASS (70 passed = 59+11) / security PASS (no eval/exec; `**` on parsed numerics only) / test-integrity PASS (all 7 criteria have distinguishing tests, 512≠64, 18≠36, RecursionError excluded by CalcError-only raises)
 - files: calc.py, tests/test_exponent.py
+
+## [2.2] attempt 1 — FAIL
+- implementer: `_checked_power` predicts magnitude via `exp*log10(abs(base))` pre-compute; exact-int within log band compared to float_info.max; float OverflowError/complex/non-finite backstop; literals rejected by significant-digit count; `0^-n`→template1; corpus test 33 vectors+100 fuzz (seed 1234) under 1s subprocess timeout
+- panel: security FAIL / test-integrity PASS / correctness NOT RUN (security FAIL is definitive & reproduced — cannot be outvoted; tests pass so correctness could not surface this untested hole)
+- findings (merged, lens-tagged):
+  1. [security] Literal digit-count guard counts SIGNIFICANT digits (after `lstrip("0")`), but CPython's int↔str 4300-digit cap counts ALL digit chars. A leading-zero-padded literal `"0"*5000+"5"` → tokenizer accepts as one NUMBER token → significant="5" (len 1, guard passes) → `int(text)` on the 5001-char string raises uncaught ValueError → traceback, exit uncaught (violates R20/R28). Reproduced live. Fix: gate on TOTAL digit length (`len(text)` / count of digit chars) not significant-digit count, before calling `int()`; and/or wrap `int()` mapping ValueError → TEMPLATE_NUMERIC_OVERFLOW as a backstop.
+
+## [2.2] attempt 2 — PASS
+- implementer: hardened the integer-literal guard — `int()` is fed only the significant part (`text.lstrip("0") or "0"`), already bounded ≤~309 chars by the magnitude check, so no over-cap string reaches `int()`; kept attempt-1's `_checked_power` log-magnitude pre-check, float OverflowError/complex/non-finite backstop, `0^-n`→template1, evaluate() non-finite fold guard (R21)
+- tdd-evidence: tests/test_overflow.py — failed-first `assert evaluate("0"*5000+"5")==5` → ValueError "Exceeds the limit (4300 digits)"; failed-first re-proven mechanically under stash (23 overflow tests fail on task-2.1 calc.py)
+- panel: correctness PASS (218 passed; 9^9^9=0.031s, (2^1000)^1000=0.024s, no hang; no scope creep) / security PASS (no over-cap string reaches int() for any argv; live probes clean, no traceback/hang) / test-integrity PASS (new regression tests real & distinguishing, no acceptance test gutted)
+- contested: #1 confirmed — the crash was real & is fixed (security), AND the leading-zero literal `"0"*5000+"5"` correctly evaluates to 5 not overflow per R28 (magnitude 5 < float_info.max); the original finding's overflow-expectation was factually wrong; genuinely-huge `"5"+"0"*5000`→template-5
+- files: calc.py, tests/test_overflow.py
